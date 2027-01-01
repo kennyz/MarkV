@@ -1,18 +1,22 @@
+import AppKit
 import SwiftUI
 
 @main
 struct MarkvApp: App {
     @StateObject private var model = AppModel()
+    @AppStorage(MarkvViewPreferences.sidebarVisible) private var isSidebarVisible = false
+    @AppStorage(MarkvViewPreferences.outlineVisible) private var isOutlineVisible = true
+    @AppStorage(MarkvViewPreferences.formattingToolbar) private var showsFormattingToolbar = false
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 920, minHeight: 600)
+                .frame(minWidth: 720, minHeight: 480)
                 .preferredColorScheme(.light)
         }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1280, height: 820)
+        .windowToolbarStyle(.unifiedCompact(showsTitle: true))
+        .defaultSize(width: 1100, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(model.text("New Document…")) {
@@ -40,6 +44,11 @@ struct MarkvApp: App {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(model.currentFile == nil || !model.isDirty)
 
+                Button(model.text("Rename…")) {
+                    model.isRenamePromptPresented = true
+                }
+                .disabled(model.currentFile == nil)
+
                 Divider()
 
                 Button(model.text("Export as PDF…")) {
@@ -49,68 +58,100 @@ struct MarkvApp: App {
                 .disabled(model.currentFile == nil)
             }
 
-            CommandGroup(before: .sidebar) {
-                Button(model.text("Increase Font Size")) { model.increaseFontSize() }
-                    .keyboardShortcut("=", modifiers: .command)
-                    .disabled(model.editorFontSize >= AppModel.editorFontSizeRange.upperBound)
-                Button(model.text("Decrease Font Size")) { model.decreaseFontSize() }
-                    .keyboardShortcut("-", modifiers: .command)
-                    .disabled(model.editorFontSize <= AppModel.editorFontSizeRange.lowerBound)
-                Button(model.text("Reset Font Size")) { model.resetEditorFontSize() }
-                    .keyboardShortcut("0", modifiers: .command)
-                Divider()
-            }
-
-            CommandGroup(after: .sidebar) {
-                Divider()
-                Toggle(model.text("Focus Mode"), isOn: $model.focusMode)
-                    .keyboardShortcut("8", modifiers: [.command, .option])
-                Toggle(model.text("Typewriter Mode"), isOn: $model.typewriterMode)
-                    .keyboardShortcut("9", modifiers: [.command, .option])
-            }
-
-            CommandMenu(model.text("Format")) {
-                Button(model.text("Paragraph")) { model.performEditorAction(.paragraph) }
+            // Block formatting, with the same keys as other live-preview Markdown editors.
+            CommandMenu(model.text("Paragraph")) { Group {
                 ForEach(1...6, id: \.self) { level in
                     Button(model.localizedFormat("Heading %d", level)) { model.performEditorAction(.heading(level)) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(level)")), modifiers: .command)
                 }
+                Button(model.text("Paragraph")) { model.performEditorAction(.paragraph) }
+                    .keyboardShortcut("0", modifiers: .command)
                 Divider()
+                Button(model.text("Insert Table")) { model.performEditorAction(.table) }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+                Button(model.text("Code Block")) { model.performEditorAction(.codeBlock) }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                Divider()
+                Button(model.text("Blockquote")) { model.performEditorAction(.quote) }
+                    .keyboardShortcut("q", modifiers: [.command, .option])
+                Button(model.text("Numbered List")) { model.performEditorAction(.orderedList) }
+                    .keyboardShortcut("o", modifiers: [.command, .option])
+                Button(model.text("Bullet List")) { model.performEditorAction(.unorderedList) }
+                    .keyboardShortcut("u", modifiers: [.command, .option])
+                Button(model.text("Task List")) { model.performEditorAction(.taskList) }
+                    .keyboardShortcut("x", modifiers: [.command, .option])
+                Divider()
+                Button(model.text("Horizontal Rule")) { model.performEditorAction(.horizontalRule) }
+                    .keyboardShortcut("-", modifiers: [.command, .option])
+            }
+            .disabled(model.currentFile == nil) }
+
+            CommandMenu(model.text("Format")) { Group {
                 Button(model.text("Bold")) { model.performEditorAction(.bold) }
                     .keyboardShortcut("b", modifiers: .command)
                 Button(model.text("Italic")) { model.performEditorAction(.italic) }
                     .keyboardShortcut("i", modifiers: .command)
                 Button(model.text("Inline Code")) { model.performEditorAction(.inlineCode) }
-                    .keyboardShortcut("`", modifiers: .command)
+                    .keyboardShortcut("`", modifiers: .control)
                 Button(model.text("Strikethrough")) { model.performEditorAction(.strike) }
+                    .keyboardShortcut("`", modifiers: [.control, .shift])
                 Divider()
-                Button(model.text("Blockquote")) { model.performEditorAction(.quote) }
-                Button(model.text("Bullet List")) { model.performEditorAction(.unorderedList) }
-                Button(model.text("Numbered List")) { model.performEditorAction(.orderedList) }
-                Button(model.text("Task List")) { model.performEditorAction(.taskList) }
-                Button(model.text("Code Block")) { model.performEditorAction(.codeBlock) }
                 Button(model.text("Insert Link…")) { model.performEditorAction(.link) }
+                    .keyboardShortcut("k", modifiers: .command)
                 Button(model.text("Image URL…")) { model.performEditorAction(.image) }
+                    .keyboardShortcut("i", modifiers: [.command, .control])
                 Button(model.text("Upload Image…")) { model.chooseImageForInsertion() }
-                Button(model.text("Insert Table")) { model.performEditorAction(.table) }
-                Button(model.text("Horizontal Rule")) { model.performEditorAction(.horizontalRule) }
             }
+            .disabled(model.currentFile == nil) }
 
-            #if !MARKV_APP_STORE
-            CommandMenu(model.text("AI")) {
-                ForEach(AIEditAction.allCases) { action in
-                    Button(model.text(action.titleKey)) {
-                        model.beginAISelectionEdit(action)
-                    }
-                    .disabled(!model.aiEnabled || model.currentFile == nil)
-                }
+            CommandGroup(replacing: .sidebar) {
+                Toggle(model.text("Source Code Mode"), isOn: Binding(
+                    get: { model.isSourceMode },
+                    set: { _ in model.performEditorAction(.toggleSourceMode) }
+                ))
+                .keyboardShortcut("/", modifiers: .command)
+                .disabled(model.currentFile == nil)
+
+                Divider()
+
+                Toggle(model.text("Sidebar"), isOn: $isSidebarVisible)
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                Toggle(model.text("Outline"), isOn: $isOutlineVisible)
+                    .keyboardShortcut("1", modifiers: [.command, .control])
+                Toggle(model.text("Formatting Toolbar"), isOn: $showsFormattingToolbar)
+
+                Divider()
+
+                Toggle(model.text("Focus Mode"), isOn: $model.focusMode)
+                    .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(UInt16(NSF8FunctionKey))!)), modifiers: [])
+                Toggle(model.text("Typewriter Mode"), isOn: $model.typewriterMode)
+                    .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(UInt16(NSF9FunctionKey))!)), modifiers: [])
+
+                Divider()
+
+                Button(model.text("Zoom In")) { model.increaseFontSize() }
+                    .keyboardShortcut("=", modifiers: [.command, .shift])
+                    .disabled(model.editorFontSize >= AppModel.editorFontSizeRange.upperBound)
+                Button(model.text("Zoom Out")) { model.decreaseFontSize() }
+                    .keyboardShortcut("-", modifiers: [.command, .shift])
+                    .disabled(model.editorFontSize <= AppModel.editorFontSizeRange.lowerBound)
+                Button(model.text("Actual Size")) { model.resetEditorFontSize() }
+                    .keyboardShortcut("0", modifiers: [.command, .shift])
+
+                Divider()
             }
-            #endif
 
             CommandGroup(after: .help) {
                 Button(model.text("Privacy Policy")) {
                     NSWorkspace.shared.open(AppDistribution.privacyPolicyURL)
                 }
             }
+        }
+
+        Settings {
+            AppearanceSettingsView()
+                .environmentObject(model)
+                .preferredColorScheme(.light)
         }
     }
 }

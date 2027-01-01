@@ -1,6 +1,8 @@
 import Foundation
 
 enum MarkdownRenderer {
+    private static let lineBreakToken = "MARKVLINEBREAKTOKEN"
+
     static func render(_ markdown: String, localImageBaseURL: URL? = nil) -> String {
         let lines = markdown
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -96,6 +98,14 @@ enum MarkdownRenderer {
             if index + 1 < lines.count,
                isTableHeader(line: line, delimiter: lines[index + 1]) {
                 let headers = tableCells(line)
+                let alignments = tableCells(lines[index + 1]).map { delimiter in
+                    switch (delimiter.hasPrefix(":"), delimiter.hasSuffix(":")) {
+                    case (true, true): " align=\"center\""
+                    case (true, false): " align=\"left\""
+                    case (false, true): " align=\"right\""
+                    case (false, false): ""
+                    }
+                }
                 index += 2
                 var rows: [[String]] = []
                 while index < lines.count {
@@ -105,11 +115,11 @@ enum MarkdownRenderer {
                     index += 1
                 }
 
-                let head = headers.map { "<th>\(renderInline($0, localImageBaseURL: localImageBaseURL))</th>" }.joined()
+                let head = zip(headers, alignments).map { "<th\($1)>\(renderInline($0, localImageBaseURL: localImageBaseURL))</th>" }.joined()
                 let body = rows.map { row in
                     "<tr>" + headers.indices.map { column in
                         let value = column < row.count ? row[column] : ""
-                        return "<td>\(renderInline(value, localImageBaseURL: localImageBaseURL))</td>"
+                        return "<td\(alignments[column])>\(renderInline(value, localImageBaseURL: localImageBaseURL))</td>"
                     }.joined() + "</tr>"
                 }.joined()
                 output.append("<div class=\"table-wrap\"><table><thead><tr>\(head)</tr></thead><tbody>\(body)</tbody></table></div>")
@@ -117,15 +127,26 @@ enum MarkdownRenderer {
             }
 
             var paragraph = [trimmed]
+            var previousLine = line
             index += 1
             while index < lines.count {
                 let candidate = lines[index].trimmingCharacters(in: .whitespaces)
                 if candidate.isEmpty || startsBlock(candidate) { break }
                 if index + 1 < lines.count, isTableHeader(line: lines[index], delimiter: lines[index + 1]) { break }
+                // Two trailing spaces or a trailing backslash mark a hard line break.
+                if previousLine.hasSuffix("  ") || (paragraph[paragraph.count - 1].hasSuffix("\\") && !paragraph[paragraph.count - 1].hasSuffix("\\\\")) {
+                    if paragraph[paragraph.count - 1].hasSuffix("\\") { paragraph[paragraph.count - 1].removeLast() }
+                    paragraph[paragraph.count - 1] += Self.lineBreakToken
+                } else {
+                    paragraph[paragraph.count - 1] += " "
+                }
                 paragraph.append(candidate)
+                previousLine = lines[index]
                 index += 1
             }
-            output.append("<p>\(renderInline(paragraph.joined(separator: " "), localImageBaseURL: localImageBaseURL))</p>")
+            let inline = renderInline(paragraph.joined(), localImageBaseURL: localImageBaseURL)
+                .replacingOccurrences(of: Self.lineBreakToken, with: "<br>")
+            output.append("<p>\(inline)</p>")
         }
 
         return output.joined(separator: "\n")
@@ -145,10 +166,18 @@ enum MarkdownRenderer {
 
     private static func renderInline(_ source: String, localImageBaseURL: URL?) -> String {
         var codeFragments: [String] = []
-        var prepared = replacingMatches(in: source, pattern: "`([^`]+)`") { match, original in
+        var prepared = replacingMatches(in: source, pattern: "(?<!\\\\)`([^`]+)`") { match, original in
             let range = Range(match.range(at: 1), in: original)!
             let token = "MARKVCODETOKEN\(codeFragments.count)END"
             codeFragments.append("<code>\(escape(String(original[range])))</code>")
+            return token
+        }
+
+        var escapedCharacters: [String] = []
+        prepared = replacingMatches(in: prepared, pattern: #"\\([!-/:-@\[-`{-~])"#) { match, original in
+            let range = Range(match.range(at: 1), in: original)!
+            let token = "MARKVESCAPETOKEN\(escapedCharacters.count)END"
+            escapedCharacters.append(escape(String(original[range])))
             return token
         }
 
@@ -181,11 +210,15 @@ enum MarkdownRenderer {
         prepared = replacingMatches(in: prepared, pattern: "~~(.+?)~~") { match, original in
             "<del>\(String(original[Range(match.range(at: 1), in: original)!]))</del>"
         }
-        prepared = replacingMatches(in: prepared, pattern: "(?<!\\*)\\*([^*]+)\\*(?!\\*)|(?<!_)_([^_]+)_(?!_)") { match, original in
+        // Underscores inside words (snake_case) never start emphasis.
+        prepared = replacingMatches(in: prepared, pattern: "(?<!\\*)\\*([^*]+)\\*(?!\\*)|(?<![\\w_])_([^_]+)_(?![\\w_])") { match, original in
             let capture = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
             return "<em>\(String(original[Range(capture, in: original)!]))</em>"
         }
 
+        for (index, character) in escapedCharacters.enumerated().reversed() {
+            prepared = prepared.replacingOccurrences(of: "MARKVESCAPETOKEN\(index)END", with: character)
+        }
         for (index, fragment) in codeFragments.enumerated() {
             prepared = prepared.replacingOccurrences(of: "MARKVCODETOKEN\(index)END", with: fragment)
         }
@@ -267,9 +300,24 @@ enum MarkdownRenderer {
     private static func tableCells(_ line: String) -> [String] {
         var content = line.trimmingCharacters(in: .whitespaces)
         if content.hasPrefix("|") { content.removeFirst() }
-        if content.hasSuffix("|") { content.removeLast() }
-        return content.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if content.hasSuffix("|"), !content.hasSuffix("\\|") { content.removeLast() }
+        // Split on unescaped pipes. As in GFM, `\|` becomes a literal pipe, even inside code spans.
+        var cells: [String] = []
+        var current = ""
+        var previous: Character?
+        for character in content {
+            if character == "|", previous != "\\" {
+                cells.append(current)
+                current = ""
+            } else {
+                current.append(character)
+            }
+            previous = character
+        }
+        cells.append(current)
+        return cells.map {
+            $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\\|", with: "|")
+        }
     }
 
     private static func isTableHeader(line: String, delimiter: String) -> Bool {

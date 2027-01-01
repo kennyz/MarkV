@@ -131,9 +131,6 @@ final class AppModel: ObservableObject {
         static let focusMode = "markv.focusMode"
         static let typewriterMode = "markv.typewriterMode"
         static let appLanguage = "markv.appLanguage"
-        static let aiEnabled = "markv.aiEnabled"
-        static let aiBaseURL = "markv.aiBaseURL"
-        static let aiModel = "markv.aiModel"
     }
 
     @Published private(set) var currentFolder: URL?
@@ -150,6 +147,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var hasExternalChanges = false
     @Published private(set) var activeHeadingLevel: Int?
     @Published private(set) var isSourceMode = false
+    @Published var isRenamePromptPresented = false
     @Published var errorMessage: String?
     @Published var appearanceTheme: AppearanceTheme {
         didSet { defaults.set(appearanceTheme.rawValue, forKey: Keys.appearanceTheme) }
@@ -174,36 +172,6 @@ final class AppModel: ObservableObject {
     @Published var appLanguage: AppLanguage {
         didSet { defaults.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
     }
-    @Published var aiEnabled: Bool {
-        didSet {
-            guard AppDistribution.supportsAI else {
-                if aiEnabled { aiEnabled = false }
-                return
-            }
-            defaults.set(aiEnabled, forKey: Keys.aiEnabled)
-            if !aiEnabled { cancelAIInteraction() }
-        }
-    }
-    @Published var aiBaseURL: String {
-        didSet { defaults.set(aiBaseURL, forKey: Keys.aiBaseURL) }
-    }
-    @Published var aiModel: String {
-        didSet { defaults.set(aiModel, forKey: Keys.aiModel) }
-    }
-    @Published var aiAPIKey: String {
-        didSet {
-            guard AppDistribution.supportsAI else { return }
-            do {
-                try aiKeyStore.saveAPIKey(aiAPIKey)
-            } catch {
-                errorMessage = localizedFormat("Markv could not save the API key: %@", error.localizedDescription)
-            }
-        }
-    }
-    @Published var aiInstruction = ""
-    @Published var aiPromptContext: AIPromptContext?
-    @Published private(set) var aiRevision: AIRevision?
-    @Published private(set) var aiIsWorking = false
     @Published private(set) var updateStatus: UpdateStatus = .idle
     @Published private(set) var isDefaultMarkdownApplication = false
     @Published private(set) var isChangingMarkdownAssociation = false
@@ -211,15 +179,10 @@ final class AppModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let fileAccess: SecurityScopedFileAccess
-    private let aiKeyStore: any AIAPIKeyStoring
-    private let aiService: any AICompleting
     private let updateService: any UpdateChecking
     private let markdownFileAssociation: any MarkdownFileAssociationManaging
     let appVersion: String
     private var previewCache: [String: String] = [:]
-    private var pendingAIEditAction: AIEditAction?
-    private var lastAIRequest: AIRequestContext?
-    private var aiTask: Task<Void, Never>?
     private var didRequestAutomaticUpdateCheck = false
     private var documentMonitor: DocumentFileMonitor?
     private var documentMonitorID = UUID()
@@ -228,16 +191,12 @@ final class AppModel: ObservableObject {
     init(
         defaults: UserDefaults = .standard,
         restoreLastFolder: Bool = true,
-        aiKeyStore: any AIAPIKeyStoring = AIKeychainStore(),
-        aiService: any AICompleting = AIService(),
         updateService: any UpdateChecking = GitHubUpdateService(),
         markdownFileAssociation: any MarkdownFileAssociationManaging = MarkdownFileAssociationManager(),
         appVersion: String = AppVersion.current()
     ) {
         self.defaults = defaults
         self.fileAccess = SecurityScopedFileAccess(defaults: defaults)
-        self.aiKeyStore = aiKeyStore
-        self.aiService = aiService
         self.updateService = updateService
         self.markdownFileAssociation = markdownFileAssociation
         self.appVersion = appVersion
@@ -259,10 +218,6 @@ final class AppModel: ObservableObject {
         self.appLanguage = AppLanguage(
             rawValue: defaults.string(forKey: Keys.appLanguage) ?? ""
         ) ?? .english
-        self.aiEnabled = AppDistribution.supportsAI && defaults.bool(forKey: Keys.aiEnabled)
-        self.aiBaseURL = defaults.string(forKey: Keys.aiBaseURL) ?? "https://api.openai.com/v1"
-        self.aiModel = defaults.string(forKey: Keys.aiModel) ?? ""
-        self.aiAPIKey = AppDistribution.supportsAI ? ((try? aiKeyStore.loadAPIKey()) ?? "") : ""
 
         // Old non-sandboxed path-only preferences must not cause a permission alert at launch.
         if restoreLastFolder, let path = defaults.string(forKey: Keys.lastFolder) {
@@ -693,7 +648,6 @@ final class AppModel: ObservableObject {
     }
 
     func updateEditorMode(source: Bool, markdown: String) {
-        cancelAIInteraction()
         if markdown != documentText { updateDocument(markdown) }
         isSourceMode = source
         if source { activeHeadingLevel = nil }
@@ -704,192 +658,6 @@ final class AppModel: ObservableObject {
             return localizedFormat("Heading %d", activeHeadingLevel)
         }
         return text("Paragraph")
-    }
-
-    var aiConfiguration: AIConfiguration {
-        AIConfiguration(baseURL: aiBaseURL, model: aiModel, apiKey: aiAPIKey)
-    }
-
-    func beginAISelectionEdit(_ action: AIEditAction) {
-        guard AppDistribution.supportsAI else { return }
-        guard aiEnabled else {
-            errorMessage = text("Enable AI in Settings first.")
-            return
-        }
-        do {
-            _ = try aiConfiguration.endpointURL()
-        } catch {
-            errorMessage = text(error.localizedDescription)
-            return
-        }
-        pendingAIEditAction = action
-        performEditorAction(.captureAISelection)
-    }
-
-    func handleAIEditorEvent(_ event: EditorAIEvent) {
-        guard AppDistribution.supportsAI && aiEnabled else { return }
-        switch event {
-        case .slash:
-            do {
-                _ = try aiConfiguration.endpointURL()
-            } catch {
-                errorMessage = text(error.localizedDescription)
-                performEditorAction(.clearAIContext)
-                return
-            }
-            aiInstruction = ""
-            aiPromptContext = .insertion
-            aiRevision = nil
-        case .selection(let value):
-            let original = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !original.isEmpty else {
-                pendingAIEditAction = nil
-                errorMessage = text("Select text before using AI editing.")
-                performEditorAction(.clearAIContext)
-                return
-            }
-            guard original.count <= 100_000 else {
-                pendingAIEditAction = nil
-                errorMessage = text("The selected text is too long for AI editing.")
-                performEditorAction(.clearAIContext)
-                return
-            }
-            let action = pendingAIEditAction ?? .custom
-            pendingAIEditAction = nil
-            if action == .custom {
-                aiInstruction = ""
-                aiPromptContext = .selection(original: original)
-            } else {
-                startAIRequest(.selection(original: original, instruction: action.instruction))
-            }
-        }
-    }
-
-    func submitAIPrompt() {
-        guard let context = aiPromptContext else { return }
-        let instruction = aiInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !instruction.isEmpty else {
-            errorMessage = text("Enter an instruction for AI.")
-            return
-        }
-        guard instruction.count <= 10_000 else {
-            errorMessage = text("The AI instruction is too long.")
-            return
-        }
-        aiPromptContext = nil
-        aiInstruction = ""
-        switch context {
-        case .selection(let original):
-            startAIRequest(.selection(original: original, instruction: instruction))
-        case .insertion:
-            startAIRequest(.insertion(instruction: instruction))
-        }
-    }
-
-    func cancelAIPrompt() {
-        aiPromptContext = nil
-        aiInstruction = ""
-        performEditorAction(.clearAIContext)
-    }
-
-    func cancelAIInteraction() {
-        aiTask?.cancel()
-        aiTask = nil
-        aiIsWorking = false
-        aiPromptContext = nil
-        aiRevision = nil
-        aiInstruction = ""
-        pendingAIEditAction = nil
-        performEditorAction(.clearAIContext)
-    }
-
-    func retryAIRevision() {
-        guard let lastAIRequest else { return }
-        startAIRequest(lastAIRequest)
-    }
-
-    func discardAIRevision() {
-        aiRevision = nil
-        performEditorAction(.clearAIContext)
-    }
-
-    func acceptAIRevision(replaceSelection: Bool = true) {
-        guard let revision = aiRevision else { return }
-        aiRevision = nil
-        switch revision.mode {
-        case .selection:
-            performEditorAction(
-                replaceSelection
-                    ? .replaceAISelection(revision.revised)
-                    : .insertAfterAISelection(revision.revised)
-            )
-        case .insertion:
-            let markdown = AIRequestFactory.normalizedMarkdown(revision.revised)
-            let html = MarkdownRenderer.render(markdown, localImageBaseURL: currentFile?.deletingLastPathComponent())
-            performEditorAction(.replaceAISlashHTML(html))
-        }
-    }
-
-    private func startAIRequest(_ context: AIRequestContext) {
-        guard AppDistribution.supportsAI && aiEnabled else { return }
-        let configuration = aiConfiguration
-        do {
-            _ = try configuration.endpointURL()
-        } catch {
-            errorMessage = text(error.localizedDescription)
-            return
-        }
-
-        aiTask?.cancel()
-        aiIsWorking = true
-        aiRevision = nil
-        lastAIRequest = context
-        let messages = AIRequestFactory.messages(for: context)
-        let service = aiService
-        aiTask = Task { [weak self] in
-            do {
-                let result = try await service.complete(
-                    configuration: configuration,
-                    messages: messages
-                )
-                guard !Task.isCancelled, let self else { return }
-                self.aiIsWorking = false
-                self.aiTask = nil
-                switch context {
-                case .selection(let original, _):
-                    self.aiRevision = AIRevision(
-                        mode: .selection,
-                        original: original,
-                        revised: result.trimmingCharacters(in: .whitespacesAndNewlines)
-                    )
-                case .insertion:
-                    self.aiRevision = AIRevision(
-                        mode: .insertion,
-                        original: "",
-                        revised: AIRequestFactory.normalizedMarkdown(result)
-                    )
-                }
-            } catch is CancellationError {
-                guard let self else { return }
-                self.aiIsWorking = false
-                self.aiTask = nil
-            } catch {
-                guard let self else { return }
-                self.aiIsWorking = false
-                self.aiTask = nil
-                let description = self.redactedAIErrorDescription(error)
-                self.errorMessage = self.localizedFormat(
-                    "AI request failed: %@",
-                    self.text(description)
-                )
-            }
-        }
-    }
-
-    private func redactedAIErrorDescription(_ error: Error) -> String {
-        let key = aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return error.localizedDescription }
-        return error.localizedDescription.replacingOccurrences(of: key, with: "••••")
     }
 
     func choosePDFExportDestination(for requestedFile: URL? = nil) {
@@ -1151,7 +919,6 @@ final class AppModel: ObservableObject {
             hasExternalChanges = true
             return
         }
-        cancelAIInteraction()
         diskDocumentText = latest
         documentText = latest
         isDirty = false
@@ -1170,7 +937,6 @@ final class AppModel: ObservableObject {
             alert.addButton(withTitle: text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        cancelAIInteraction()
         loadFile(file)
         refreshFiles()
     }

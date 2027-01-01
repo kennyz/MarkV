@@ -4,23 +4,18 @@ import Testing
 import WebKit
 @testable import Markv
 
-private struct FontSizeKeyStore: AIAPIKeyStoring {
-    func loadAPIKey() throws -> String { "" }
-    func saveAPIKey(_ value: String) throws {}
-}
-
 @Test @MainActor func fontSizesPersistAndZoomDoesNotChangeTheDocument() {
     let suite = "MarkvFontSizeTests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
-    let model = AppModel(defaults: defaults, restoreLastFolder: false, aiKeyStore: FontSizeKeyStore())
+    let model = AppModel(defaults: defaults, restoreLastFolder: false)
 
     model.setEditorFontSize(20)
     model.increaseFontSize()
     #expect(model.editorFontSize == 21)
     model.decreaseFontSize()
     model.setSidebarFontSize(16)
-    let restored = AppModel(defaults: defaults, restoreLastFolder: false, aiKeyStore: FontSizeKeyStore())
+    let restored = AppModel(defaults: defaults, restoreLastFolder: false)
     #expect(restored.editorFontSize == 20)
     #expect(restored.sidebarFontSize == 16)
     #expect(model.documentText.isEmpty)
@@ -39,7 +34,7 @@ private struct FontSizeKeyStore: AIAPIKeyStoring {
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(100.0, forKey: "markv.editorFontSize")
     defaults.set(-10.0, forKey: "markv.sidebarFontSize")
-    let model = AppModel(defaults: defaults, restoreLastFolder: false, aiKeyStore: FontSizeKeyStore())
+    let model = AppModel(defaults: defaults, restoreLastFolder: false)
     #expect(model.editorFontSize == 30)
     #expect(model.sidebarFontSize == 11)
     model.increaseFontSize()
@@ -59,7 +54,7 @@ private struct FontSizeKeyStore: AIAPIKeyStoring {
     configuration.websiteDataStore = .nonPersistent()
     let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 500, height: 400), configuration: configuration)
     let coordinator = MarkdownWebView.Coordinator(
-        onChange: { _ in }, onPDFExport: { _ in }, onImageImport: { _ in }, onAIEvent: { _ in }
+        onChange: { _ in }, onPDFExport: { _ in }, onImageImport: { _ in }
     )
     webView.navigationDelegate = coordinator
     webView.loadHTMLString(MarkdownWebView.documentShell, baseURL: nil)
@@ -73,7 +68,7 @@ private struct FontSizeKeyStore: AIAPIKeyStoring {
         let state = MarkdownWebView.Coordinator.NativeState(
             markdown: "Original paragraph", documentID: "test-document", theme: "khaki",
             fontSize: fontSize, focusMode: false, typewriterMode: false,
-            language: "en", aiEnabled: false, baseURL: nil
+            language: "en", baseURL: nil
         )
         await withCheckedContinuation { continuation in
             coordinator.apply(state, in: webView) { continuation.resume() }

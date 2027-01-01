@@ -21,7 +21,7 @@ MarkV is a focused, native Markdown reader and WYSIWYG editor for macOS. It comb
 - Local image uploads, Finder image drops, and clipboard image paste into an automatic `IMG` folder
 - Khaki and white reading themes
 - English and Simplified Chinese interface languages
-- Optional OpenAI-compatible AI editing with custom endpoint and model settings
+- A `/` menu for inserting headings, lists, tables, code, quotes, and more
 - Built-in GitHub release checks with a quiet update indicator
 - Native Markdown file association with an in-app default-application setting
 - Focus mode and typewriter mode
@@ -60,14 +60,6 @@ Type Markdown naturally in the editor. Common block prefixes convert automatical
 Use the image button to insert an image URL or upload a local image. Uploaded, dropped, and pasted images are copied into an `IMG` folder beside the current Markdown document. MarkV automatically resolves duplicate file names and inserts a portable relative Markdown path instead of embedding base64 data.
 
 Right-click a file in the library to export it as PDF, copy its full path, or move it to the Trash after confirmation.
-
-### Optional AI extension
-
-Enable AI in Settings and configure an OpenAI-compatible Base URL, model name, and optional API key. The key is stored in macOS Keychain rather than UserDefaults or Markdown files.
-
-Select text and use the sparkle menu to improve writing, fix spelling and grammar, shorten, lengthen, or provide a custom instruction. MarkV shows the original and proposed revision before you choose Replace, Insert Below, Try Again, or Discard. Type `/` in an empty paragraph to open the AI content-generation prompt.
-
-The integration uses the OpenAI-compatible [Chat Completions](https://developers.openai.com/api/reference/cli/resources/chat/subresources/completions) request shape. Custom remote endpoints must use HTTPS; HTTP is limited to localhost services.
 
 ### Keyboard shortcuts
 
@@ -143,9 +135,9 @@ MarkV has no third-party runtime dependencies. Markdown parsing, WYSIWYG synchro
 
 ## Privacy
 
-MarkV reads and writes only the files you explicitly open. Search indexing stays in memory on your Mac. The application does not collect analytics or upload documents by default. The optional AI extension is disabled by default; when you invoke it, only the selected text or AI prompt needed for that request is sent to the endpoint you configured. Update checks contact GitHub, and remote images can contact their hosts. See the [Privacy Policy](PRIVACY.md) for details and your choices.
+MarkV reads and writes only the files you explicitly open. Search indexing stays in memory on your Mac. The application does not collect analytics or upload documents by default. Update checks contact GitHub, and remote images can contact their hosts. See the [Privacy Policy](PRIVACY.md) for details and your choices.
 
-The initial Mac App Store edition omits AI editing and GitHub update checks; updates are handled by the App Store. Store builds must use the `MARKV_APP_STORE` Swift compilation condition. `scripts/build-mas-package.sh` enables it automatically. For a local bundle built with the same feature restrictions, use `MARKV_APP_STORE_BUILD=1 ./scripts/build-app.sh`. The regular GitHub build continues to include optional AI editing and GitHub release checks.
+The initial Mac App Store edition omits GitHub update checks; updates are handled by the App Store. Store builds must use the `MARKV_APP_STORE` Swift compilation condition. `scripts/build-mas-package.sh` enables it automatically. For a local bundle built with the same feature restrictions, use `MARKV_APP_STORE_BUILD=1 ./scripts/build-app.sh`. The regular GitHub build continues to include GitHub release checks.
 
 ## Contributing
 
