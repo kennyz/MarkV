@@ -206,6 +206,8 @@ import Testing
 
     @Test func exportedPDFFollowsTheSwitch() async throws {
         let harness = EditingHarness()
+        harness.window.orderFront(nil)
+        defer { harness.window.orderOut(nil) }
         try await harness.load("```swift\nstruct Greeting { let name: String }\nfunc message() { \"Hello\" }\n```\n")
         try await harness.waitForJavaScript("codeHighlights.keyword.size > 0")
         try await Task.sleep(for: .milliseconds(200))

@@ -33,7 +33,7 @@ MarkV is a focused, native Markdown reader and WYSIWYG editor for macOS. It comb
 
 Download the latest Apple Silicon DMG from the [GitHub Releases page](../../releases/latest).
 
-The v1.7.1 downloadable build is ad-hoc signed and is not notarized by Apple. To install:
+The downloadable build is ad-hoc signed and is not notarized by Apple. To install:
 
 1. Open the DMG and drag **Markv.app** to **Applications**.
 2. Launch **Markv.app** from Applications. If macOS blocks the first launch, open **System Settings > Privacy & Security > Open Anyway**, then confirm **Open**.

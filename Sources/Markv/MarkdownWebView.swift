@@ -610,7 +610,7 @@ struct MarkdownWebView: NSViewRepresentable {
         #outline-header { display:flex; align-items:center; justify-content:space-between; padding:0 0 6px 6px; font-size:11px; color:var(--muted); }
         #outline-close { width:20px; height:20px; padding:0; border:0; background:transparent; color:var(--muted); font-size:14px; line-height:20px; cursor:default; opacity:.55; }
         #outline-close:hover { color:var(--ink); opacity:1; }
-        #outline-list { overflow:auto; }
+        #outline-list { overflow:auto; line-height:1.75; }
         #outline-list::-webkit-scrollbar { display:none; }
         #outline-list a { display:block; padding:3px 6px; color:var(--quote); text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:default; }
         #outline-list a:hover { color:var(--ink); }

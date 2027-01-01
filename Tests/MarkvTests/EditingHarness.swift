@@ -29,6 +29,14 @@ final class EditingHarness {
         window.contentView = webView
         window.makeFirstResponder(webView)
         webView.navigationDelegate = coordinator
+        // WebKit stops painting when the window is off-screen or covered by others. The screen's
+        // origin isn't always (0, 0), so place the window on it, and ignore windows on top.
+        if let screen = NSScreen.main { window.setFrameOrigin(screen.visibleFrame.origin) }
+        let occlusion = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        if webView.responds(to: occlusion) {
+            typealias Setter = @convention(c) (NSObject, Selector, Bool) -> Void
+            unsafeBitCast(webView.method(for: occlusion), to: Setter.self)(webView, occlusion, false)
+        }
     }
 
     func load(_ markdown: String) async throws {
